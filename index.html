@@ -1,0 +1,1606 @@
+<!-- 
+  コード把握のまとめ (Code Overview & Analysis):
+  
+  1. 概要 (Overview):
+     - ミニマル・ドット絵風デザインの上下移動アクションゲーム「VECTOR DASH」です。
+     - Tailwind CSSとGoogle Fonts（DotGothic16 / Press Start 2P）を使用した、漆黒の8-bitミニマル世界観が特徴です。
+
+  2. 主要なゲームシステム (Core Game Systems):
+     - 自動生成ダンジョン (Auto-Generation): 難易度（低・中・高）に応じて迷路が自動生成され、ステージクリアごとに無限に楽しめます。
+     - プレイヤーキャラのデザイン: 黒い四角い体の中に白い光る2つの目が動くレトロ調ドットグラフィック。
+     - 多彩なギミック (13種類以上のギミック): トゲ、ワープ、加速・減速床、カギとロック扉、上下反転重力、バネ床、崩れる床、周期トゲ、スイッチ連動壁など。
+     - ステージビルダー (Stage Builder): ブラシ機能を使って自由にタイルを配置し、5つのスロットに保存・読込してテストプレイが可能。
+     - サウンド (Web Audio API): 効果音ジェネレーターを内蔵し、ジャンプや反転、クリア音などを音声合成で再生。
+-->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #08080c; /* 漆黒 */
+            touch-action: none;
+            user-select: none;
+            font-family: 'DotGothic16', monospace;
+            letter-spacing: 0.06em;
+            image-rendering: pixelated;
+        }
+        .font-pixel {
+            font-family: 'Press Start 2P', 'DotGothic16', monospace;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+        /* ドット絵風ウィンドウ枠 */
+        .pixel-box {
+            background-color: #121218;
+            border: 2px solid #2a2a38;
+            box-shadow: 4px 4px 0px #040406;
+        }
+        .pixel-panel {
+            background-color: #0c0c10;
+            border: 2px solid #222230;
+        }
+        /* プッシュボタン */
+        .pixel-btn {
+            border: 2px solid #3a3a4c;
+            box-shadow: 3px 3px 0px #040406;
+            transition: transform 0.05s, box-shadow 0.05s;
+        }
+        .pixel-btn:active {
+            transform: translate(2px, 2px);
+            box-shadow: 1px 1px 0px #040406;
+        }
+        /* カスタムスクロールバー */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        @keyframes blinkPixel {
+            0%, 49% { opacity: 1; }
+            50%, 100% { opacity: 0; }
+        }
+        .animate-pixel-blink {
+            animation: blinkPixel 1s steps(1, end) infinite;
+        }
+        @keyframes stepBounce {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-4px); }
+        }
+        .animate-pixel-float {
+            animation: stepBounce 1.2s steps(2, end) infinite;
+        }
+    </style>
+</head>
+<body class="relative text-[#e2e2e8]">
+
+    <!-- メインゲーム・背景アニメーション用キャンバス -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- 1. 全画面タイトル画面オーバーレイ -->
+    <div id="titleScreen" class="fixed inset-0 w-screen h-screen flex flex-col justify-between bg-[#08080c]/90 z-30 p-4 sm:p-8">
+        
+        <!-- 上部ステータスバー -->
+        <div class="w-full max-w-5xl mx-auto flex justify-between items-center text-xs sm:text-sm font-pixel border-b-2 border-[#222230] pb-3 text-[#70708c]">
+            <div class="text-[#f87171]">PLAYER 1 <span class="text-white ml-2">0000</span></div>
+            <div class="text-[#facc15] hidden sm:block">TOP STAGE <span class="text-white ml-2">01</span></div>
+            <div class="text-[#38bdf8]">8-BIT DUNGEON</div>
+        </div>
+
+        <!-- 中央メインタイトル＆コントロールパネル -->
+        <div class="w-full max-w-2xl mx-auto flex flex-col items-center justify-center my-auto py-2">
+            <!-- タイトルロゴ -->
+            <div class="animate-pixel-float text-center mb-6 sm:mb-8">
+                <div class="inline-block px-3 py-1 border border-[#facc15]/60 bg-[#121218] text-[#facc15] text-xs font-bold tracking-widest mb-4">
+                    PIXEL DUNGEON // ACTION
+                </div>
+                <h1 class="font-pixel text-3xl sm:text-5xl md:text-6xl font-normal tracking-wider text-[#ffffff] leading-tight" style="text-shadow: 3px 3px 0px #ef4444, 6px 6px 0px #040406;">
+                    VECTOR<br class="sm:hidden"> DASH
+                </h1>
+                <p class="text-[#4ade80] text-xs sm:text-sm mt-4 tracking-widest font-bold">
+                    == 上下移動のみで迷宮を突破せよ ==
+                </p>
+            </div>
+
+            <!-- 設定パネル -->
+            <div class="w-full grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+                <!-- 難易度選択 -->
+                <div class="pixel-box p-3.5">
+                    <div class="text-xs font-bold text-[#facc15] tracking-widest mb-2.5 flex justify-between">
+                        <span>LEVEL</span>
+                        <span>[難易度]</span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button id="diffLow" class="diff-btn py-2 text-xs font-bold border border-[#2a2a38] bg-[#0c0c10] text-[#70708c] hover:text-white cursor-pointer" data-diff="low">
+                            低 EASY
+                        </button>
+                        <button id="diffMid" class="diff-btn py-2 text-xs font-bold border border-white bg-[#166534] text-white cursor-pointer" data-diff="mid">
+                            中 NORM
+                        </button>
+                        <button id="diffHigh" class="diff-btn py-2 text-xs font-bold border border-[#2a2a38] bg-[#0c0c10] text-[#70708c] hover:text-white cursor-pointer" data-diff="high">
+                            高 HARD
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 効果音切り替え -->
+                <div class="pixel-box p-3.5 flex flex-col justify-between">
+                    <div class="text-xs font-bold text-[#facc15] tracking-widest mb-2.5 flex justify-between">
+                        <span>SOUND</span>
+                        <span>[効果音]</span>
+                    </div>
+                    <button id="soundToggleBtn" class="w-full py-2 text-xs font-bold border border-white bg-[#166534] text-white tracking-widest cursor-pointer">
+                        [ ON ] 効果音有効
+                    </button>
+                </div>
+            </div>
+
+            <!-- メインアクションボタン群 -->
+            <div class="w-full space-y-3.5">
+                <button id="startPlayBtn" class="pixel-btn w-full py-4 bg-[#16a34a] hover:bg-[#15803d] text-white font-black text-base sm:text-lg tracking-widest cursor-pointer">
+                    &#9654; 冒険をはじめる [自動生成]
+                </button>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <button id="openBuilderBtn" class="pixel-btn py-3 bg-[#0284c7] hover:bg-[#0369a1] text-white font-bold text-xs sm:text-sm tracking-wider cursor-pointer">
+                        [ ステージ作成 ]
+                    </button>
+                    <button id="playCustomMenuBtn" class="pixel-btn py-3 bg-[#ea580c] hover:bg-[#c2410c] text-white font-bold text-xs sm:text-sm tracking-wider cursor-pointer">
+                        [ 保存ステージ ]
+                    </button>
+                    <button id="gimmickGuideBtn" class="pixel-btn py-3 bg-[#581c87] hover:bg-[#4c1d95] text-white font-bold text-xs sm:text-sm tracking-wider cursor-pointer">
+                        [ ギミック図鑑 ]
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 下部フッター -->
+        <div class="w-full max-w-5xl mx-auto flex flex-col sm:flex-row justify-between items-center gap-2 text-xs text-[#8888a0] border-t-2 border-[#222230] pt-3">
+            <span class="animate-pixel-blink text-[#facc15] font-pixel text-[11px]">&#9654; PUSH START BUTTON</span>
+            <span>操作: [UP / DOWN] キー または スワイプ</span>
+        </div>
+    </div>
+
+    <!-- 2. プレイ中の画面上部UI -->
+    <div id="playHUD" class="hidden absolute top-0 left-0 w-full p-3 sm:p-4 flex justify-between items-center pointer-events-none z-10">
+        <div class="flex items-center gap-3 pixel-box px-4 py-2">
+            <span id="stageDisplay" class="text-xs sm:text-sm font-bold tracking-widest text-[#facc15]">STAGE 01</span>
+            <div class="h-3.5 w-0.5 bg-[#333344]"></div>
+            <span id="keyCounter" class="text-xs font-bold text-[#38bdf8] hidden">KEY: 0/0</span>
+            <span id="gravityBadge" class="text-xs font-bold text-[#f87171] hidden">[重力反転]</span>
+        </div>
+        <div class="flex items-center gap-2 pointer-events-auto">
+            <button id="hudSoundBtn" class="pixel-btn bg-[#166534] text-white px-3 py-1.5 text-xs font-bold cursor-pointer">
+                SFX:ON
+            </button>
+            <button id="regenBtn" class="pixel-btn bg-[#0284c7] text-white font-bold px-3.5 py-1.5 text-xs tracking-wider cursor-pointer">
+                再生成
+            </button>
+            <button id="backToTitleBtn" class="pixel-btn bg-[#dc2626] text-white font-bold px-3.5 py-1.5 text-xs tracking-wider cursor-pointer">
+                タイトル
+            </button>
+        </div>
+    </div>
+
+    <!-- 3. ステージビルダー用UI -->
+    <div id="builderHUD" class="hidden absolute inset-0 pointer-events-none z-20 flex flex-col justify-between">
+        <div class="w-full p-2.5 sm:p-3.5 flex flex-wrap justify-between items-center gap-2 bg-[#121218] border-b-2 border-[#2a2a38] pointer-events-auto">
+            <div class="flex items-center gap-2.5">
+                <span class="text-xs sm:text-sm font-bold text-[#facc15] tracking-widest">[STAGE BUILDER]</span>
+                <select id="slotSelect" class="bg-[#0c0c10] border-2 border-[#3a3a4c] text-white text-xs font-bold px-2.5 py-1.5 outline-none cursor-pointer">
+                    <option value="0">SLOT 01</option>
+                    <option value="1">SLOT 02</option>
+                    <option value="2">SLOT 03</option>
+                    <option value="3">SLOT 04</option>
+                    <option value="4">SLOT 05</option>
+                </select>
+            </div>
+            <div class="flex items-center gap-1.5 sm:gap-2">
+                <button id="saveStageBtn" class="pixel-btn bg-[#166534] text-white font-bold px-3 py-1.5 text-xs cursor-pointer">
+                    保存
+                </button>
+                <button id="loadStageBtn" class="pixel-btn bg-[#0284c7] text-white font-bold px-3 py-1.5 text-xs cursor-pointer">
+                    読込
+                </button>
+                <button id="clearStageBtn" class="pixel-btn bg-[#475569] text-white font-bold px-3 py-1.5 text-xs cursor-pointer">
+                    初期化
+                </button>
+                <button id="testPlayBtn" class="pixel-btn bg-[#facc15] text-[#08080c] font-black px-3.5 py-1.5 text-xs cursor-pointer">
+                    &#9654; テスト
+                </button>
+                <button id="builderExitBtn" class="pixel-btn bg-[#dc2626] text-white font-bold px-3 py-1.5 text-xs cursor-pointer">
+                    戻る
+                </button>
+            </div>
+        </div>
+
+        <div class="w-full p-2.5 bg-[#121218] border-t-2 border-[#2a2a38] pointer-events-auto">
+            <div id="tilePalette" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 max-w-6xl mx-auto">
+                <!-- JSで全タイルボタンを動的生成 -->
+            </div>
+        </div>
+    </div>
+
+    <!-- 4. 保存済みステージ選択モーダル -->
+    <div id="customSelectModal" class="hidden fixed inset-0 flex items-center justify-center bg-[#08080c]/85 z-40 p-4">
+        <div class="pixel-box p-6 max-w-md w-full">
+            <div class="flex justify-between items-center mb-4 border-b-2 border-[#222230] pb-2">
+                <h3 class="text-base font-bold text-[#facc15] tracking-wider">[ 保存ステージ選択 ]</h3>
+                <button id="closeCustomModalBtn" class="pixel-btn bg-[#dc2626] text-white text-xs font-bold px-2.5 py-1 cursor-pointer">閉じる</button>
+            </div>
+            <div id="savedSlotList" class="space-y-2.5 mb-4">
+                <!-- JSでスロット一覧を描画 -->
+            </div>
+            <p class="text-xs text-[#8888a0] text-center">ステージ作成で保存したマップを遊べます</p>
+        </div>
+    </div>
+
+    <!-- 5. ギミック図鑑モーダル -->
+    <div id="guideModal" class="hidden fixed inset-0 flex items-center justify-center bg-[#08080c]/85 z-40 p-4">
+        <div class="pixel-box p-6 max-w-lg w-full max-h-[85vh] flex flex-col">
+            <div class="flex justify-between items-center mb-3 pb-2 border-b-2 border-[#222230]">
+                <h3 class="text-base font-bold text-[#facc15] tracking-wider">[ ギミック図鑑 // 全13種 ]</h3>
+                <button id="closeGuideBtn" class="pixel-btn bg-[#dc2626] text-white text-xs font-bold px-2.5 py-1 cursor-pointer">閉じる</button>
+            </div>
+            <div id="guideList" class="overflow-y-auto space-y-2 pr-1 text-xs">
+                <!-- JSでギミック解説一覧を生成 -->
+            </div>
+        </div>
+    </div>
+
+    <!-- 6. クリア・ゲームオーバー通知オーバーレイ -->
+    <div id="messageOverlay" class="hidden fixed inset-0 flex items-center justify-center bg-[#08080c]/80 z-30">
+        <div id="messageBox" class="pixel-box text-white px-8 py-7 text-center max-w-sm w-11/12">
+            <h2 id="messageTitle" class="font-pixel text-xl sm:text-2xl tracking-wider text-[#4ade80] mb-2">STAGE CLEAR</h2>
+            <p id="messageSub" class="text-[#8888a0] text-sm">次のステージを生成中...</p>
+            <div class="mt-6 flex flex-col gap-3">
+                <button id="retryBtn" class="hidden pixel-btn w-full bg-[#16a34a] text-white font-black py-2.5 px-5 text-sm cursor-pointer">
+                    &#9654; もう一度プレイ
+                </button>
+                <button id="returnBuilderBtn" class="hidden pixel-btn w-full bg-[#facc15] text-[#08080c] font-black py-2.5 px-5 text-sm cursor-pointer">
+                    &#9654; ステージ作成へ戻る
+                </button>
+                <button id="overlayTitleBtn" class="hidden pixel-btn w-full bg-[#475569] text-white font-bold py-2.5 px-5 text-sm cursor-pointer">
+                    &#9654; タイトルへ戻る
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- トースト通知 -->
+    <div id="toastBanner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 pixel-box text-[#facc15] px-5 py-2 text-xs font-bold z-50">
+        SAVED!
+    </div>
+
+    <!-- 操作ガイド -->
+    <div id="bottomHint" class="hidden absolute bottom-3 left-1/2 -translate-x-1/2 text-[#8888a0] text-xs tracking-widest pointer-events-none whitespace-nowrap z-10">
+        [UP] / [DOWN] キー または スワイプで移動
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. サウンドシステム
+        // ==========================================
+        const SoundFX = {
+            ctx: null,
+            enabled: true,
+            init() {
+                if (!this.ctx) {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (AudioCtx) this.ctx = new AudioCtx();
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            },
+            playTone(freq, type, duration, vol = 0.12, slideFreq = null) {
+                if (!this.enabled) return;
+                this.init();
+                if (!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                if (slideFreq) {
+                    osc.frequency.exponentialRampToValueAtTime(slideFreq, this.ctx.currentTime + duration);
+                }
+                gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + duration);
+            },
+            click() { this.playTone(620, 'square', 0.05, 0.07); },
+            reverse() { this.playTone(440, 'triangle', 0.18, 0.14, 220); },
+            boost() { this.playTone(300, 'square', 0.22, 0.09, 780); },
+            slow() { this.playTone(500, 'triangle', 0.25, 0.12, 180); },
+            warp() { this.playTone(250, 'square', 0.28, 0.12, 920); },
+            key() {
+                this.playTone(880, 'square', 0.08, 0.10);
+                setTimeout(() => this.playTone(1320, 'square', 0.15, 0.10), 70);
+            },
+            switch() { this.playTone(520, 'square', 0.1, 0.09, 680); },
+            bounce() { this.playTone(240, 'triangle', 0.15, 0.15, 520); },
+            gravity() { this.playTone(600, 'square', 0.22, 0.09, 260); },
+            crumble() { this.playTone(140, 'square', 0.12, 0.1, 80); },
+            clear() {
+                [523.25, 659.25, 783.99, 1046.50].forEach((f, idx) => {
+                    setTimeout(() => this.playTone(f, 'square', 0.2, 0.11), idx * 75);
+                });
+            },
+            gameover() {
+                this.playTone(200, 'sawtooth', 0.35, 0.16, 55);
+            }
+        };
+
+        // ==========================================
+        // 2. キャンバス・タイル定数・ギミック定義
+        // ==========================================
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        const TILE = {
+            EMPTY: 0,
+            WALL: 1,
+            START: 2,
+            HAZARD: 3,
+            REVERSE: 4,
+            GOAL: 5,
+            SPEED_UP: 6,
+            SLOW_DOWN: 7,
+            WARP_A: 8,
+            KEY: 9,
+            LOCK_DOOR: 10,
+            GRAVITY_FLIP: 11,
+            BOUNCE_PAD: 12,
+            CRUMBLE: 13,
+            PULSE_SPIKE: 14,
+            SWITCH_BTN: 15,
+            SWITCH_BLOCK: 16
+        };
+
+        const GIMMICK_INFO = [
+            { id: TILE.EMPTY, name: '床(消去)', icon: '[]', color: '#555566', desc: '何もない通常の通路。配置済みタイルの消去にも使います。' },
+            { id: TILE.WALL, name: 'ミニマル壁', icon: '##', color: '#333344', desc: '接触すると即ミスになる基本の障害物です。' },
+            { id: TILE.START, name: 'スタート', icon: 'ST', color: '#0284c7', desc: 'プレイヤーの出発地点（ステージに1つ配置）。' },
+            { id: TILE.GOAL, name: 'ゴール', icon: 'GL', color: '#16a34a', desc: '到達するとステージクリアになります。' },
+            { id: TILE.HAZARD, name: 'トゲ罠', icon: '^^', color: '#dc2626', desc: '触れると即ゲームオーバーになる危険なトゲ。' },
+            { id: TILE.REVERSE, name: '進行反転', icon: '<-', color: '#ea580c', desc: '横の進行方向が左向きに反転します。' },
+            { id: TILE.SPEED_UP, name: '加速床', icon: '>>', color: '#38bdf8', desc: '一定時間、移動スピードがアップします。' },
+            { id: TILE.SLOW_DOWN, name: '減速床', icon: '==', color: '#a3e635', desc: '一定時間、移動スピードがダウンします。' },
+            { id: TILE.WARP_A, name: 'ワープ門', icon: 'WP', color: '#c084fc', desc: '別のワープ門へ瞬時にテレポートします。' },
+            { id: TILE.KEY, name: 'カギ', icon: 'KY', color: '#facc15', desc: 'ステージ内のカギをすべて集めるとロック扉が開きます。' },
+            { id: TILE.LOCK_DOOR, name: 'ロック扉', icon: 'LK', color: '#b91c1c', desc: 'カギを全部集めるまで壁として立ちはだかります。' },
+            { id: TILE.GRAVITY_FLIP, name: '上下反転', icon: 'RV', color: '#ec4899', desc: '上下の操作方向が逆転します。' },
+            { id: TILE.BOUNCE_PAD, name: 'バネ床', icon: 'JP', color: '#facc15', desc: '踏むと上方向へ大きくバウンドします。' },
+            { id: TILE.CRUMBLE, name: '崩れる床', icon: 'CR', color: '#9a3412', desc: '通過するとヒビが入り、壁へ変化します。' },
+            { id: TILE.PULSE_SPIKE, name: '周期トゲ', icon: 'PS', color: '#dc2626', desc: '一定時間ごとにトゲが出現します。' },
+            { id: TILE.SWITCH_BTN, name: 'スイッチ', icon: 'SW', color: '#38bdf8', desc: '踏むと連動ブロックの通行可否を切り替えます。' },
+            { id: TILE.SWITCH_BLOCK, name: '連動壁', icon: 'SB', color: '#1e3a8a', desc: 'スイッチを押すと消えて通れるようになる特殊壁。' }
+        ];
+
+        // ==========================================
+        // 3. ゲーム状態・レイアウト変数
+        // ==========================================
+        const ROWS = 14;
+        const COLS = 22;
+        let tileSize = 32;
+        let offsetX = 0;
+        let offsetY = 0;
+
+        let appMode = 'TITLE';
+        let difficulty = 'mid';
+        let mapLevel = 0;
+        let globalTime = 0;
+
+        let grid = [];
+        let runtimeGrid = [];
+        let builderGrid = [];
+        let demoGrid = [];
+
+        let directionX = 0;
+        let isGameOver = false;
+        let isTransitioning = false;
+        let particles = [];
+
+        let totalKeys = 0;
+        let collectedKeys = 0;
+        let speedBuffTimer = 0;
+        let gravityInverted = false;
+        let switchActive = false;
+        let switchCooldown = 0;
+        let warpCooldown = 0;
+        let bounceTimer = 0;
+        let crumbledSet = new Set();
+        let crumblingTimers = [];
+
+        const player = {
+            x: 0,
+            y: 0,
+            size: 20,
+            baseSpeed: 150,
+            vyDir: 0,
+            startPos: { x: 0, y: 0 },
+            trail: [],
+            startPauseTimer: 0.8 // ステージ開始時の静止時間（秒）
+        };
+
+        const demoPlayer = {
+            x: 0,
+            y: 0,
+            vyDir: 0,
+            dirX: 0,
+            trail: [],
+            aiTimer: 0
+        };
+
+        let selectedBrush = TILE.WALL;
+        let isPainting = false;
+        const STORAGE_KEY = 'vector_dash_minimal_slots_v1';
+
+        // ==========================================
+        // 4. レイアウト計算 & リサイズ
+        // ==========================================
+        function updateLayoutMetrics() {
+            const topPad = appMode === 'BUILDER' ? 56 : 0;
+            const bottomPad = appMode === 'BUILDER' ? 56 : 0;
+            const availW = canvas.width;
+            const availH = Math.max(160, canvas.height - topPad - bottomPad);
+
+            const tileW = Math.floor(availW / COLS);
+            const tileH = Math.floor(availH / ROWS);
+            tileSize = Math.max(14, Math.min(tileW, tileH));
+
+            player.size = Math.max(10, Math.floor(tileSize * 0.64));
+            const diffSpeedMult = difficulty === 'low' ? 0.85 : (difficulty === 'high' ? 1.25 : 1.0);
+            player.baseSpeed = tileSize * 4.4 * diffSpeedMult;
+
+            offsetX = Math.floor((availW - tileSize * COLS) / 2);
+            offsetY = topPad + Math.floor((availH - tileSize * ROWS) / 2);
+        }
+
+        function resizeCanvas() {
+            const oldTile = tileSize;
+            const oldOX = offsetX;
+            const oldOY = offsetY;
+
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            updateLayoutMetrics();
+
+            if (oldTile > 0) {
+                const relX = (player.x - oldOX) / oldTile;
+                const relY = (player.y - oldOY) / oldTile;
+                player.x = offsetX + relX * tileSize;
+                player.y = offsetY + relY * tileSize;
+            }
+            if (demoGrid.length === 0) initDemoStage();
+        }
+
+        // ==========================================
+        // 5. ステージ自動生成
+        // ==========================================
+        function createGeneratedGrid(levelNum, diffSetting) {
+            const newGrid = Array.from({ length: ROWS }, () => Array(COLS).fill(TILE.EMPTY));
+
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    if (r === 0 || r === ROWS - 1 || c === 0 || c === COLS - 1) {
+                        newGrid[r][c] = TILE.WALL;
+                    }
+                }
+            }
+
+            const startRow = Math.floor(Math.random() * (ROWS - 4)) + 2;
+            const goalRow = Math.floor(Math.random() * (ROWS - 4)) + 2;
+            const startCol = 2;
+            const goalCol = COLS - 3;
+
+            const safePath = new Set();
+            let currR = startRow;
+            let currC = startCol;
+            safePath.add(`${currR},${currC}`);
+
+            while (currC < goalCol) {
+                const choice = Math.random();
+                if (choice < 0.55) currC++;
+                else if (choice < 0.77 && currR > 2) currR--;
+                else if (currR < ROWS - 3) currR++;
+                else currC++;
+                safePath.add(`${currR},${currC}`);
+            }
+            while (currR !== goalRow) {
+                currR += currR < goalRow ? 1 : -1;
+                safePath.add(`${currR},${currC}`);
+            }
+
+            const baseDensity = diffSetting === 'low' ? 0.14 : (diffSetting === 'high' ? 0.26 : 0.20);
+            const density = Math.min(baseDensity + levelNum * 0.015, 0.38);
+
+            for (let r = 1; r < ROWS - 1; r++) {
+                for (let c = 1; c < COLS - 1; c++) {
+                    if (safePath.has(`${r},${c}`)) continue;
+                    if (Math.abs(r - startRow) <= 1 && Math.abs(c - startCol) <= 1) continue;
+
+                    const rand = Math.random();
+                    if (rand < density * 0.52) {
+                        newGrid[r][c] = TILE.WALL;
+                    } else if (rand < density * 0.85) {
+                        newGrid[r][c] = TILE.HAZARD;
+                    } else if (rand < density) {
+                        const gimmicks = [
+                            TILE.REVERSE, TILE.SPEED_UP, TILE.SLOW_DOWN,
+                            TILE.GRAVITY_FLIP, TILE.BOUNCE_PAD, TILE.CRUMBLE, TILE.PULSE_SPIKE
+                        ];
+                        newGrid[r][c] = gimmicks[Math.floor(Math.random() * gimmicks.length)];
+                    }
+                }
+            }
+
+            newGrid[startRow][startCol] = TILE.START;
+            newGrid[goalRow][goalCol] = TILE.GOAL;
+            return newGrid;
+        }
+
+        function generateStage() {
+            document.getElementById('stageDisplay').textContent = `STAGE ${String(mapLevel + 1).padStart(2, '0')}`;
+            grid = createGeneratedGrid(mapLevel, difficulty);
+            loadGridIntoRuntime(grid);
+        }
+
+        function loadGridIntoRuntime(sourceGrid) {
+            runtimeGrid = sourceGrid.map(row => [...row]);
+            totalKeys = 0;
+            collectedKeys = 0;
+            speedBuffTimer = 0;
+            gravityInverted = false;
+            switchActive = false;
+            switchCooldown = 0;
+            warpCooldown = 0;
+            bounceTimer = 0;
+            crumbledSet.clear();
+            crumblingTimers = [];
+            particles = [];
+
+            let foundStart = { r: 2, c: 2 };
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    if (runtimeGrid[r][c] === TILE.START) foundStart = { r, c };
+                    if (runtimeGrid[r][c] === TILE.KEY) totalKeys++;
+                }
+            }
+
+            updateLayoutMetrics();
+            player.startPos = {
+                x: offsetX + foundStart.c * tileSize + (tileSize - player.size) / 2,
+                y: offsetY + foundStart.r * tileSize + (tileSize - player.size) / 2
+            };
+            player.x = player.startPos.x;
+            player.y = player.startPos.y;
+            directionX = 0;
+            player.vyDir = 0;
+            player.trail = [];
+            player.startPauseTimer = 0.8; // 開始時に少し止まる
+            updateHUDStatus();
+        }
+
+        function updateHUDStatus() {
+            const keyEl = document.getElementById('keyCounter');
+            const gravEl = document.getElementById('gravityBadge');
+            if (totalKeys > 0) {
+                keyEl.classList.remove('hidden');
+                keyEl.textContent = `KEY: ${collectedKeys}/${totalKeys}`;
+            } else {
+                keyEl.classList.add('hidden');
+            }
+            gravEl.classList.toggle('hidden', !gravityInverted);
+        }
+
+        // ==========================================
+        // 6. タイトル背景デモアニメーション
+        // ==========================================
+        function initDemoStage() {
+            demoGrid = createGeneratedGrid(1, 'mid');
+            let sr = 3, sc = 2;
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    if (demoGrid[r][c] === TILE.START) { sr = r; sc = c; }
+                }
+            }
+            demoPlayer.x = offsetX + sc * tileSize + (tileSize - player.size) / 2;
+            demoPlayer.y = offsetY + sr * tileSize + (tileSize - player.size) / 2;
+            demoPlayer.dirX = 0;
+            demoPlayer.vyDir = 0;
+            demoPlayer.trail = [];
+        }
+
+        function updateDemo(dt) {
+            if (demoGrid.length === 0) initDemoStage();
+            const speed = tileSize * 3.8;
+            demoPlayer.aiTimer -= dt;
+            if (demoPlayer.aiTimer <= 0) {
+                demoPlayer.aiTimer = 0.25 + Math.random() * 0.35;
+                const choices = [-1, 0, 0, 1];
+                demoPlayer.vyDir = choices[Math.floor(Math.random() * choices.length)];
+            }
+
+            let vx = demoPlayer.vyDir === 0 ? (demoPlayer.dirX === 0 ? speed : -speed) : 0;
+            let vy = demoPlayer.vyDir * speed;
+
+            const nextX = demoPlayer.x + vx * dt;
+            const nextY = demoPlayer.y + vy * dt;
+
+            const c = Math.floor((nextX + player.size / 2 - offsetX) / tileSize);
+            const r = Math.floor((nextY + player.size / 2 - offsetY) / tileSize);
+
+            if (r <= 1 || r >= ROWS - 2 || c <= 1 || c >= COLS - 2 || demoGrid[r][c] === TILE.WALL || demoGrid[r][c] === TILE.HAZARD) {
+                initDemoStage();
+                return;
+            }
+            if (demoGrid[r][c] === TILE.GOAL) {
+                initDemoStage();
+                return;
+            }
+            demoPlayer.x = nextX;
+            demoPlayer.y = nextY;
+            demoPlayer.trail.push({ x: demoPlayer.x, y: demoPlayer.y });
+            if (demoPlayer.trail.length > 8) demoPlayer.trail.shift();
+        }
+
+        // ==========================================
+        // 7. ステージビルダー
+        // ==========================================
+        function initBuilderGrid() {
+            builderGrid = Array.from({ length: ROWS }, (_, r) =>
+                Array.from({ length: COLS }, (_, c) =>
+                    (r === 0 || r === ROWS - 1 || c === 0 || c === COLS - 1) ? TILE.WALL : TILE.EMPTY
+                )
+            );
+            builderGrid[Math.floor(ROWS / 2)][2] = TILE.START;
+            builderGrid[Math.floor(ROWS / 2)][COLS - 3] = TILE.GOAL;
+        }
+
+        function applyBrushAt(clientX, clientY) {
+            const c = Math.floor((clientX - offsetX) / tileSize);
+            const r = Math.floor((clientY - offsetY) / tileSize);
+            if (r <= 0 || r >= ROWS - 1 || c <= 0 || c >= COLS - 1) return;
+
+            if (selectedBrush === TILE.START || selectedBrush === TILE.GOAL) {
+                for (let rr = 1; rr < ROWS - 1; rr++) {
+                    for (let cc = 1; cc < COLS - 1; cc++) {
+                        if (builderGrid[rr][cc] === selectedBrush) {
+                            builderGrid[rr][cc] = TILE.EMPTY;
+                        }
+                    }
+                }
+            }
+            if (builderGrid[r][c] !== selectedBrush) {
+                builderGrid[r][c] = selectedBrush;
+                SoundFX.click();
+            }
+        }
+
+        function getSavedStages() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.from({ length: 5 }, (_, i) => parsed[i] || null);
+            } catch {
+                return [null, null, null, null, null];
+            }
+        }
+
+        function saveStageToSlot(slotIdx) {
+            const stages = getSavedStages();
+            const now = new Date();
+            const dateStr = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+            stages[slotIdx] = {
+                name: `CUSTOM MAP ${slotIdx + 1}`,
+                updatedAt: dateStr,
+                grid: builderGrid.map(row => [...row])
+            };
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(stages));
+            SoundFX.key();
+            showToast(`SLOT 0${slotIdx + 1} に保存しました`);
+        }
+
+        function loadStageFromSlot(slotIdx) {
+            const st = getSavedStages()[slotIdx];
+            if (!st || !st.grid) {
+                SoundFX.gameover();
+                showToast(`SLOT 0${slotIdx + 1} は空です`);
+                return;
+            }
+            builderGrid = st.grid.map(row => [...row]);
+            SoundFX.click();
+            showToast(`SLOT 0${slotIdx + 1} を読み込みました`);
+        }
+
+        function showToast(msg) {
+            const el = document.getElementById('toastBanner');
+            el.textContent = msg;
+            el.classList.remove('hidden');
+            clearTimeout(el._timer);
+            el._timer = setTimeout(() => el.classList.add('hidden'), 1800);
+        }
+
+        // ==========================================
+        // 8. 衝突判定・更新ループ
+        // ==========================================
+        function spawnParticles(x, y, color, count = 14) {
+            for (let i = 0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const spd = Math.random() * 120 + 30;
+                particles.push({
+                    x, y,
+                    vx: Math.cos(angle) * spd,
+                    vy: Math.sin(angle) * spd,
+                    life: 1.0,
+                    color,
+                    size: Math.random() * 3 + 2
+                });
+            }
+        }
+
+        function isSolidTile(t) {
+            if (t === TILE.WALL) return true;
+            if (t === TILE.LOCK_DOOR && collectedKeys < totalKeys) return true;
+            if (t === TILE.SWITCH_BLOCK && !switchActive) return true;
+            return false;
+        }
+
+        function checkWallCollision(nextX, nextY) {
+            const margin = 2;
+            const left = Math.floor((nextX + margin - offsetX) / tileSize);
+            const right = Math.floor((nextX + player.size - margin - offsetX) / tileSize);
+            const top = Math.floor((nextY + margin - offsetY) / tileSize);
+            const bottom = Math.floor((nextY + player.size - margin - offsetY) / tileSize);
+
+            for (let r = top; r <= bottom; r++) {
+                for (let c = left; c <= right; c++) {
+                    if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return true;
+                    if (isSolidTile(runtimeGrid[r][c])) return true;
+                }
+            }
+            return false;
+        }
+
+        function triggerGameOver(hitX, hitY) {
+            if (isGameOver || isTransitioning) return;
+            isGameOver = true;
+            SoundFX.gameover();
+            spawnParticles(hitX, hitY, '#ef4444', 24);
+
+            const titleEl = document.getElementById('messageTitle');
+            const subEl = document.getElementById('messageSub');
+            titleEl.textContent = 'GAME OVER';
+            titleEl.className = 'font-pixel text-xl sm:text-2xl tracking-wider text-[#ef4444] mb-2';
+            subEl.innerHTML = appMode === 'TEST_PLAY'
+                ? 'トラップに接触しました'
+                : `クリア記録: <span class="text-xl font-bold text-[#facc15]">${mapLevel}</span> ステージ`;
+
+            document.getElementById('retryBtn').classList.remove('hidden');
+            document.getElementById('returnBuilderBtn').classList.toggle('hidden', appMode !== 'TEST_PLAY');
+            document.getElementById('overlayTitleBtn').classList.remove('hidden');
+            document.getElementById('messageOverlay').classList.remove('hidden');
+        }
+
+        function restartCurrentMode() {
+            isGameOver = false;
+            isTransitioning = false;
+            keys.up = false;
+            keys.down = false;
+            document.getElementById('messageOverlay').classList.add('hidden');
+            if (appMode === 'TEST_PLAY') {
+                loadGridIntoRuntime(grid);
+            } else {
+                mapLevel = 0;
+                generateStage();
+            }
+        }
+
+        function checkTileEvents() {
+            if (isTransitioning || isGameOver) return;
+
+            const cx = player.x + player.size / 2;
+            const cy = player.y + player.size / 2;
+            const c = Math.floor((cx - offsetX) / tileSize);
+            const r = Math.floor((cy - offsetY) / tileSize);
+            if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
+
+            const t = runtimeGrid[r][c];
+
+            if (t === TILE.HAZARD) {
+                triggerGameOver(cx, cy);
+            } else if (t === TILE.PULSE_SPIKE) {
+                if ((globalTime % 2.4) > 1.2) triggerGameOver(cx, cy);
+            } else if (t === TILE.REVERSE) {
+                if (directionX !== 1) {
+                    directionX = 1;
+                    SoundFX.reverse();
+                    spawnParticles(cx, cy, '#ea580c', 10);
+                }
+            } else if (t === TILE.SPEED_UP) {
+                speedBuffTimer = 2.0;
+                SoundFX.boost();
+                spawnParticles(cx, cy, '#38bdf8', 10);
+            } else if (t === TILE.SLOW_DOWN) {
+                speedBuffTimer = -2.0;
+                SoundFX.slow();
+                spawnParticles(cx, cy, '#a3e635', 10);
+            } else if (t === TILE.WARP_A && warpCooldown <= 0) {
+                const warps = [];
+                for (let rr = 0; rr < ROWS; rr++) {
+                    for (let cc = 0; cc < COLS; cc++) {
+                        if (runtimeGrid[rr][cc] === TILE.WARP_A && (rr !== r || cc !== c)) {
+                            warps.push({ r: rr, c: cc });
+                        }
+                    }
+                }
+                if (warps.length > 0) {
+                    const dest = warps[0];
+                    player.x = offsetX + dest.c * tileSize + (tileSize - player.size) / 2;
+                    player.y = offsetY + dest.r * tileSize + (tileSize - player.size) / 2;
+                    warpCooldown = 0.8;
+                    SoundFX.warp();
+                    spawnParticles(cx, cy, '#c084fc', 12);
+                }
+            } else if (t === TILE.KEY) {
+                runtimeGrid[r][c] = TILE.EMPTY;
+                collectedKeys++;
+                SoundFX.key();
+                spawnParticles(cx, cy, '#facc15', 12);
+                updateHUDStatus();
+            } else if (t === TILE.GRAVITY_FLIP && switchCooldown <= 0) {
+                gravityInverted = !gravityInverted;
+                switchCooldown = 0.45;
+                SoundFX.gravity();
+                spawnParticles(cx, cy, '#ec4899', 10);
+                updateHUDStatus();
+            } else if (t === TILE.BOUNCE_PAD) {
+                bounceTimer = 0.28;
+                SoundFX.bounce();
+                spawnParticles(cx, cy, '#facc15', 10);
+            } else if (t === TILE.CRUMBLE) {
+                const keyStr = `${r},${c}`;
+                if (!crumbledSet.has(keyStr)) {
+                    crumbledSet.add(keyStr);
+                    SoundFX.crumble();
+                    crumblingTimers.push({ r, c, time: 0.45 });
+                }
+            } else if (t === TILE.SWITCH_BTN && switchCooldown <= 0) {
+                switchActive = !switchActive;
+                switchCooldown = 0.45;
+                SoundFX.switch();
+                spawnParticles(cx, cy, '#38bdf8', 10);
+            } else if (t === TILE.GOAL) {
+                isTransitioning = true;
+                SoundFX.clear();
+                spawnParticles(cx, cy, '#16a34a', 22);
+
+                if (appMode === 'TEST_PLAY') {
+                    const titleEl = document.getElementById('messageTitle');
+                    const subEl = document.getElementById('messageSub');
+                    titleEl.textContent = 'STAGE CLEAR';
+                    titleEl.className = 'font-pixel text-xl sm:text-2xl tracking-wider text-[#4ade80] mb-2';
+                    subEl.textContent = 'カスタムステージをクリアしました！';
+                    document.getElementById('retryBtn').classList.remove('hidden');
+                    document.getElementById('returnBuilderBtn').classList.remove('hidden');
+                    document.getElementById('overlayTitleBtn').classList.remove('hidden');
+                    document.getElementById('messageOverlay').classList.remove('hidden');
+                } else {
+                    mapLevel++;
+                    const titleEl = document.getElementById('messageTitle');
+                    const subEl = document.getElementById('messageSub');
+                    titleEl.textContent = `STAGE ${String(mapLevel).padStart(2, '0')} CLEAR`;
+                    titleEl.className = 'font-pixel text-xl sm:text-2xl tracking-wider text-[#4ade80] mb-2';
+                    subEl.textContent = '次の迷宮を生成しています...';
+                    document.getElementById('retryBtn').classList.add('hidden');
+                    document.getElementById('returnBuilderBtn').classList.add('hidden');
+                    document.getElementById('overlayTitleBtn').classList.add('hidden');
+                    document.getElementById('messageOverlay').classList.remove('hidden');
+
+                    setTimeout(() => {
+                        if (!isGameOver && appMode === 'PLAY') {
+                            document.getElementById('messageOverlay').classList.add('hidden');
+                            generateStage();
+                            isTransitioning = false;
+                        }
+                    }, 850);
+                }
+            }
+        }
+
+        function update(dt) {
+            globalTime += dt;
+
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.life -= dt * 2.5;
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+
+            if (appMode === 'TITLE') {
+                updateDemo(dt);
+                return;
+            }
+            if (appMode === 'BUILDER' || isTransitioning || isGameOver) return;
+
+            // 開始時の静止タイマー処理
+            if (player.startPauseTimer > 0) {
+                player.startPauseTimer -= dt;
+                return;
+            }
+
+            if (speedBuffTimer > 0) speedBuffTimer = Math.max(0, speedBuffTimer - dt);
+            if (speedBuffTimer < 0) speedBuffTimer = Math.min(0, speedBuffTimer + dt);
+            if (switchCooldown > 0) switchCooldown -= dt;
+            if (warpCooldown > 0) warpCooldown -= dt;
+            if (bounceTimer > 0) bounceTimer -= dt;
+
+            for (let i = crumblingTimers.length - 1; i >= 0; i--) {
+                crumblingTimers[i].time -= dt;
+                if (crumblingTimers[i].time <= 0) {
+                    const { r, c } = crumblingTimers[i];
+                    runtimeGrid[r][c] = TILE.WALL;
+                    crumblingTimers.splice(i, 1);
+                }
+            }
+
+            const speedMult = speedBuffTimer > 0 ? 1.65 : (speedBuffTimer < 0 ? 0.55 : 1.0);
+            const currentSpeed = player.baseSpeed * speedMult;
+
+            let vx = 0;
+            let vy = 0;
+
+            if (bounceTimer > 0) {
+                vy = -currentSpeed * 1.4;
+            } else if (player.vyDir !== 0) {
+                const dir = gravityInverted ? -player.vyDir : player.vyDir;
+                vy = dir * currentSpeed;
+            } else {
+                vx = (directionX === 0 ? 1 : -1) * currentSpeed;
+            }
+
+            const nextX = player.x + vx * dt;
+            if (!checkWallCollision(nextX, player.y)) {
+                player.x = nextX;
+            } else {
+                triggerGameOver(player.x + player.size / 2, player.y + player.size / 2);
+                return;
+            }
+
+            const nextY = player.y + vy * dt;
+            if (!checkWallCollision(player.x, nextY)) {
+                player.y = nextY;
+            } else {
+                triggerGameOver(player.x + player.size / 2, player.y + player.size / 2);
+                return;
+            }
+
+            player.trail.push({ x: player.x, y: player.y });
+            if (player.trail.length > 6) player.trail.shift();
+
+            checkTileEvents();
+        }
+
+        // ==========================================
+        // 9. 描画処理（黒い四角い体の中に光る白い目）
+        // ==========================================
+        function drawPixelMatrix(matrix, palette, x, y, size) {
+            const rows = matrix.length;
+            const cols = matrix[0].length;
+            const pw = size / cols;
+            const ph = size / rows;
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const ch = matrix[r][c];
+                    if (ch !== '.' && palette[ch]) {
+                        ctx.fillStyle = palette[ch];
+                        ctx.fillRect(
+                            Math.floor(x + c * pw),
+                            Math.floor(y + r * ph),
+                            Math.ceil(pw),
+                            Math.ceil(ph)
+                        );
+                    }
+                }
+            }
+        }
+
+        const SPRITES = {
+            SPIKE: [
+                '...RR...',
+                '...RR...',
+                '..RRRR..',
+                '..RRRR..',
+                '.RRRRRR.',
+                '.RWWKWR.',
+                'RRRRRRRR',
+                'DDDDDDDD'
+            ],
+            KEY: [
+                '..YYYY..',
+                '.YY..YY.',
+                '.YY..YY.',
+                '..YYYY..',
+                '...YY...',
+                '...YYY..',
+                '...YY...',
+                '...YYY..'
+            ],
+            GOAL: [
+                'GGGGGGGG',
+                'GWWWWWWG',
+                'GWGGGGWG',
+                'GWGWWGWG',
+                'GWGWWGWG',
+                'GWGGGGWG',
+                'GWWWWWWG',
+                'GGGGGGGG'
+            ],
+            WARP: [
+                '..PPPP..',
+                '.PPWWPP.',
+                'PP.PP.PP',
+                'PW.WW.WP',
+                'PW.WW.WP',
+                'PP.PP.PP',
+                '.PPWWPP.',
+                '..PPPP..'
+            ],
+            // ユーザーから提供された画像に基づく2つの丸い白い目（黒背景）のデザイン
+            DUAL_EYES: [
+                'CCCCCCCC',
+                'CCWWCCWWC', // 調整されたドットマトリクス
+                'CCWWCCWWC',
+                'CCCCCCCC',
+                'CCCCCCCC',
+                'CCCCCCCC',
+                'CCCCCCCC',
+                'CCCCCCCC'
+            ]
+        };
+
+        function drawTile(t, x, y, r, c, isBuilderPreview = false) {
+            const px = Math.floor(x);
+            const py = Math.floor(y);
+            const ps = Math.floor(tileSize);
+
+            ctx.fillStyle = (r + c) % 2 === 0 ? '#08080c' : '#0d0d12';
+            ctx.fillRect(px, py, ps, ps);
+
+            const cx = px + ps / 2;
+            const cy = py + ps / 2;
+            const pad = Math.max(2, Math.floor(ps * 0.12));
+
+            ctx.font = `bold ${Math.floor(ps * 0.44)}px 'DotGothic16', monospace`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            switch (t) {
+                case TILE.WALL: {
+                    ctx.fillStyle = '#161622';
+                    ctx.fillRect(px, py, ps, ps);
+                    ctx.strokeStyle = '#222232';
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(px, py, ps, ps);
+                    break;
+                }
+                case TILE.START:
+                    ctx.fillStyle = '#0284c7';
+                    ctx.fillRect(px + pad, py + pad, ps - pad * 2, ps - pad * 2);
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillText('S', cx, cy + 1);
+                    break;
+                case TILE.HAZARD:
+                    drawPixelMatrix(SPRITES.SPIKE, { R: '#dc2626', W: '#ffffff', K: '#08080c', D: '#991b1b' }, px + 2, py + 2, ps - 4);
+                    break;
+                case TILE.REVERSE:
+                    ctx.fillStyle = '#ea580c';
+                    ctx.fillRect(px + pad, py + pad, ps - pad * 2, ps - pad * 2);
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillText('<-', cx, cy + 1);
+                    break;
+                case TILE.GOAL:
+                    drawPixelMatrix(SPRITES.GOAL, { G: '#15803d', W: '#4ade80' }, px + 2, py + 2, ps - 4);
+                    break;
+                case TILE.SPEED_UP:
+                    ctx.fillStyle = '#0284c7';
+                    ctx.fillRect(px + pad, py + pad, ps - pad * 2, ps - pad * 2);
+                    ctx.fillStyle = '#38bdf8';
+                    ctx.fillText('>>', cx, cy);
+                    break;
+                case TILE.SLOW_DOWN:
+                    ctx.fillStyle = '#365314';
+                    ctx.fillRect(px + pad, py + pad, ps - pad * 2, ps - pad * 2);
+                    ctx.fillStyle = '#a3e635';
+                    ctx.fillText('==', cx, cy);
+                    break;
+                case TILE.WARP_A:
+                    drawPixelMatrix(SPRITES.WARP, { P: '#7e22ce', W: '#c084fc' }, px + 2, py + 2, ps - 4);
+                    break;
+                case TILE.KEY:
+                    drawPixelMatrix(SPRITES.KEY, { Y: '#facc15' }, px + 3, py + 3, ps - 6);
+                    break;
+                case TILE.LOCK_DOOR: {
+                    const isUnlocked = !isBuilderPreview && collectedKeys >= totalKeys;
+                    if (isUnlocked) {
+                        ctx.strokeStyle = '#b91c1c';
+                        ctx.lineWidth = 1;
+                        ctx.strokeRect(px + 3, py + 3, ps - 6, ps - 6);
+                    } else {
+                        ctx.fillStyle = '#991b1b';
+                        ctx.fillRect(px + 1, py + 1, ps - 2, ps - 2);
+                        ctx.fillStyle = '#facc15';
+                        ctx.fillText('LK', cx, cy + 1);
+                    }
+                    break;
+                }
+                case TILE.GRAVITY_FLIP:
+                    ctx.fillStyle = '#831843';
+                    ctx.fillRect(px + pad, py + pad, ps - pad * 2, ps - pad * 2);
+                    ctx.fillStyle = '#ec4899';
+                    ctx.fillText('RV', cx, cy + 1);
+                    break;
+                case TILE.BOUNCE_PAD:
+                    ctx.fillStyle = '#dc2626';
+                    ctx.fillRect(px + pad, py + ps - pad - 6, ps - pad * 2, 6);
+                    ctx.fillStyle = '#facc15';
+                    ctx.fillRect(px + pad + 2, py + ps - pad - 10, ps - (pad + 2) * 2, 4);
+                    break;
+                case TILE.CRUMBLE:
+                    ctx.fillStyle = crumbledSet.has(`${r},${c}`) ? '#ea580c' : '#7c2d12';
+                    ctx.fillRect(px + 2, py + 2, ps - 4, ps - 4);
+                    break;
+                case TILE.PULSE_SPIKE: {
+                    const isDanger = isBuilderPreview ? true : ((globalTime % 2.4) > 1.2);
+                    if (isDanger) {
+                        drawPixelMatrix(SPRITES.SPIKE, { R: '#dc2626', W: '#ffffff', K: '#08080c', D: '#991b1b' }, px + 2, py + 2, ps - 4);
+                    } else {
+                        ctx.fillStyle = '#161622';
+                        ctx.fillRect(px + pad + 2, py + pad + 2, ps - (pad + 2) * 2, ps - (pad + 2) * 2);
+                    }
+                    break;
+                }
+                case TILE.SWITCH_BTN:
+                    ctx.fillStyle = switchActive ? '#38bdf8' : '#0284c7';
+                    ctx.fillRect(px + pad, py + pad, ps - pad * 2, ps - pad * 2);
+                    ctx.fillStyle = '#08080c';
+                    ctx.fillText('SW', cx, cy + 1);
+                    break;
+                case TILE.SWITCH_BLOCK:
+                    if (!isBuilderPreview && switchActive) {
+                        ctx.strokeStyle = '#38bdf8';
+                        ctx.lineWidth = 1;
+                        ctx.strokeRect(px + 3, py + 3, ps - 6, ps - 6);
+                    } else {
+                        ctx.fillStyle = '#1e3a8a';
+                        ctx.fillRect(px + 1, py + 1, ps - 2, ps - 2);
+                    }
+                    break;
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (appMode === 'TITLE') {
+                for (let r = 0; r < ROWS; r++) {
+                    for (let c = 0; c < COLS; c++) {
+                        drawTile(demoGrid[r][c], offsetX + c * tileSize, offsetY + r * tileSize, r, c, true);
+                    }
+                }
+                demoPlayer.trail.forEach((pos, idx) => {
+                    if (idx % 2 === 0) {
+                        ctx.fillStyle = 'rgba(74, 222, 128, 0.25)';
+                        ctx.fillRect(Math.floor(pos.x), Math.floor(pos.y), player.size, player.size);
+                    }
+                });
+                drawPixelMatrix(SPRITES.DUAL_EYES, { C: '#000000', W: '#ffffff' }, demoPlayer.x, demoPlayer.y, player.size);
+                return;
+            }
+
+            if (appMode === 'BUILDER') {
+                for (let r = 0; r < ROWS; r++) {
+                    for (let c = 0; c < COLS; c++) {
+                        drawTile(builderGrid[r][c], offsetX + c * tileSize, offsetY + r * tileSize, r, c, true);
+                    }
+                }
+                return;
+            }
+
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    drawTile(runtimeGrid[r][c], offsetX + c * tileSize, offsetY + r * tileSize, r, c, false);
+                }
+            }
+
+            if (!isGameOver) {
+                const eyeColor = speedBuffTimer > 0 ? '#38bdf8' : (speedBuffTimer < 0 ? '#a3e635' : (gravityInverted ? '#ec4899' : '#ffffff'));
+                player.trail.forEach((pos, idx) => {
+                    if (idx % 2 === 0) {
+                        ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
+                        ctx.fillRect(Math.floor(pos.x), Math.floor(pos.y), player.size, player.size);
+                    }
+                });
+
+                // 黒い四角い体は固定で描画し、中の目だけが進む方向に動くようにする
+                ctx.save();
+                const pCenterX = player.x + player.size / 2;
+                const pCenterY = player.y + player.size / 2;
+                ctx.translate(pCenterX, pCenterY);
+
+                let currentVx = 0;
+                let currentVy = 0;
+                if (bounceTimer > 0) {
+                    currentVy = -1;
+                } else if (player.vyDir !== 0) {
+                    currentVy = gravityInverted ? -player.vyDir : player.vyDir;
+                } else {
+                    currentVx = directionX === 0 ? 1 : -1;
+                }
+
+                // 目をオフセットさせる位置（進む方向へ目が寄る）
+                let eyeOffsetX = 0;
+                let eyeOffsetY = 0;
+                const maxOffset = player.size * 0.15;
+                if (currentVy < 0) eyeOffsetY = -maxOffset;
+                else if (currentVy > 0) eyeOffsetY = maxOffset;
+                else if (currentVx < 0) eyeOffsetX = -maxOffset;
+                else if (currentVx > 0) eyeOffsetX = maxOffset;
+
+                // 黒い四角い体（固定）
+                ctx.fillStyle = '#000000';
+                ctx.fillRect(-player.size / 2, -player.size / 2, player.size, player.size);
+
+                // 白い目（移動方向へ少しシフトする）
+                const circleRadius = player.size * 0.22;
+                const offsetDist = player.size * 0.26;
+                ctx.fillStyle = eyeColor;
+                
+                ctx.beginPath();
+                ctx.arc(-offsetDist + eyeOffsetX, eyeOffsetY, circleRadius, 0, Math.PI * 2);
+                ctx.arc(offsetDist + eyeOffsetX, eyeOffsetY, circleRadius, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.restore();
+            }
+
+            particles.forEach(p => {
+                ctx.globalAlpha = Math.max(0, p.life);
+                ctx.fillStyle = p.color;
+                const s = Math.max(2, Math.floor(p.size));
+                ctx.fillRect(Math.floor(p.x - s / 2), Math.floor(p.y - s / 2), s, s);
+            });
+            ctx.globalAlpha = 1.0;
+        }
+
+        // ==========================================
+        // 10. モード切替 & イベント登録
+        // ==========================================
+        function switchMode(newMode) {
+            appMode = newMode;
+            isGameOver = false;
+            isTransitioning = false;
+            keys.up = false;
+            keys.down = false;
+
+            document.getElementById('titleScreen').classList.toggle('hidden', newMode !== 'TITLE');
+            document.getElementById('playHUD').classList.toggle('hidden', newMode !== 'PLAY' && newMode !== 'TEST_PLAY');
+            document.getElementById('builderHUD').classList.toggle('hidden', newMode !== 'BUILDER');
+            document.getElementById('bottomHint').classList.toggle('hidden', newMode !== 'PLAY' && newMode !== 'TEST_PLAY');
+            document.getElementById('messageOverlay').classList.add('hidden');
+            document.getElementById('regenBtn').classList.toggle('hidden', newMode === 'TEST_PLAY');
+
+            updateLayoutMetrics();
+        }
+
+        function buildPaletteUI() {
+            const palette = document.getElementById('tilePalette');
+            palette.innerHTML = '';
+            GIMMICK_INFO.forEach(item => {
+                const btn = document.createElement('button');
+                btn.className = `palette-item shrink-0 flex items-center gap-1.5 px-3 py-1.5 border text-xs font-bold cursor-pointer ${
+                    item.id === selectedBrush
+                        ? 'bg-[#1e1e2d] border-[#facc15] text-[#facc15]'
+                        : 'bg-[#0c0c10] border-[#2a2a38] text-[#8888a0] hover:text-white'
+                }`;
+                btn.innerHTML = `<span style="color:${item.color}" class="text-xs font-black">[${item.icon}]</span><span>${item.name}</span>`;
+                btn.addEventListener('click', () => {
+                    selectedBrush = item.id;
+                    SoundFX.click();
+                    buildPaletteUI();
+                });
+                palette.appendChild(btn);
+            });
+        }
+
+        function buildGuideUI() {
+            const list = document.getElementById('guideList');
+            list.innerHTML = GIMMICK_INFO.map(g => `
+                <div class="flex items-center gap-3 pixel-panel p-2.5">
+                    <div class="w-10 h-8 border border-[#2a2a38] bg-[#121218] flex items-center justify-center font-black text-xs shrink-0" style="color:${g.color}">
+                        [${g.icon}]
+                    </div>
+                    <div>
+                        <div class="font-bold text-white">${g.name}</div>
+                        <div class="text-[#8888a0] text-[11px]">${g.desc}</div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function renderCustomSlotsModal() {
+            const listEl = document.getElementById('savedSlotList');
+            const stages = getSavedStages();
+            listEl.innerHTML = stages.map((st, idx) => {
+                if (st && st.grid) {
+                    return `
+                        <div class="flex items-center justify-between pixel-panel p-3">
+                            <div>
+                                <div class="text-sm font-bold text-[#38bdf8]">SLOT 0${idx + 1} : ${st.name}</div>
+                                <div class="text-[11px] text-[#8888a0]">保存日時: ${st.updatedAt}</div>
+                            </div>
+                            <button class="play-saved-btn pixel-btn bg-[#16a34a] text-white font-black px-4 py-1.5 text-xs cursor-pointer" data-slot="${idx}">
+                                &#9654; 遊ぶ
+                            </button>
+                        </div>
+                    `;
+                } else {
+                    return `
+                        <div class="flex items-center justify-between pixel-panel p-3 opacity-60">
+                            <div class="text-xs font-bold text-[#555566]">SLOT 0${idx + 1} [データなし]</div>
+                            <span class="text-[11px] text-[#333344]">EMPTY</span>
+                        </div>
+                    `;
+                }
+            }).join('');
+
+            listEl.querySelectorAll('.play-saved-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const idx = Number(btn.dataset.slot);
+                    const st = getSavedStages()[idx];
+                    if (st && st.grid) {
+                        SoundFX.click();
+                        document.getElementById('customSelectModal').classList.add('hidden');
+                        grid = st.grid.map(r => [...r]);
+                        document.getElementById('stageDisplay').textContent = `CUSTOM 0${idx + 1}`;
+                        switchMode('TEST_PLAY');
+                        loadGridIntoRuntime(grid);
+                    }
+                });
+            });
+        }
+
+        document.querySelectorAll('.diff-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                difficulty = btn.dataset.diff;
+                SoundFX.click();
+                document.querySelectorAll('.diff-btn').forEach(b => {
+                    b.className = 'diff-btn py-2 text-xs font-bold border border-[#2a2a38] bg-[#0c0c10] text-[#70708c] hover:text-white cursor-pointer';
+                });
+                btn.className = 'diff-btn py-2 text-xs font-bold border border-white bg-[#166534] text-white cursor-pointer';
+            });
+        });
+
+        function syncSoundButtons() {
+            const titleBtn = document.getElementById('soundToggleBtn');
+            const hudBtn = document.getElementById('hudSoundBtn');
+            if (SoundFX.enabled) {
+                titleBtn.textContent = '[ ON ] 効果音有効';
+                titleBtn.className = 'w-full py-2 text-xs font-bold border border-white bg-[#166534] text-white tracking-widest cursor-pointer';
+                hudBtn.textContent = 'SFX:ON';
+                hudBtn.className = 'pixel-btn bg-[#166534] text-white px-3 py-1.5 text-xs font-bold cursor-pointer';
+            } else {
+                titleBtn.textContent = '[ OFF ] ミュート中';
+                titleBtn.className = 'w-full py-2 text-xs font-bold border border-[#2a2a38] bg-[#0c0c10] text-[#70708c] tracking-widest cursor-pointer';
+                hudBtn.textContent = 'SFX:OFF';
+                hudBtn.className = 'pixel-btn bg-[#475569] text-[#8888a0] px-3 py-1.5 text-xs font-bold cursor-pointer';
+            }
+        }
+        document.getElementById('soundToggleBtn').addEventListener('click', () => {
+            SoundFX.enabled = !SoundFX.enabled;
+            syncSoundButtons();
+            if (SoundFX.enabled) SoundFX.click();
+        });
+        document.getElementById('hudSoundBtn').addEventListener('click', () => {
+            SoundFX.enabled = !SoundFX.enabled;
+            syncSoundButtons();
+            if (SoundFX.enabled) SoundFX.click();
+        });
+
+        document.getElementById('startPlayBtn').addEventListener('click', () => {
+            SoundFX.click();
+            mapLevel = 0;
+            switchMode('PLAY');
+            generateStage();
+        });
+        document.getElementById('openBuilderBtn').addEventListener('click', () => {
+            SoundFX.click();
+            if (builderGrid.length === 0) initBuilderGrid();
+            switchMode('BUILDER');
+        });
+        document.getElementById('playCustomMenuBtn').addEventListener('click', () => {
+            SoundFX.click();
+            renderCustomSlotsModal();
+            document.getElementById('customSelectModal').classList.remove('hidden');
+        });
+        document.getElementById('closeCustomModalBtn').addEventListener('click', () => {
+            document.getElementById('customSelectModal').classList.add('hidden');
+        });
+        document.getElementById('gimmickGuideBtn').addEventListener('click', () => {
+            SoundFX.click();
+            document.getElementById('guideModal').classList.remove('hidden');
+        });
+        document.getElementById('closeGuideBtn').addEventListener('click', () => {
+            document.getElementById('guideModal').classList.add('hidden');
+        });
+
+        document.getElementById('saveStageBtn').addEventListener('click', () => {
+            const slotIdx = Number(document.getElementById('slotSelect').value);
+            saveStageToSlot(slotIdx);
+        });
+        document.getElementById('loadStageBtn').addEventListener('click', () => {
+            const slotIdx = Number(document.getElementById('slotSelect').value);
+            loadStageFromSlot(slotIdx);
+        });
+        document.getElementById('clearStageBtn').addEventListener('click', () => {
+            SoundFX.click();
+            initBuilderGrid();
+            showToast('ステージを初期化しました');
+        });
+        document.getElementById('testPlayBtn').addEventListener('click', () => {
+            SoundFX.click();
+            grid = builderGrid.map(r => [...r]);
+            document.getElementById('stageDisplay').textContent = 'TEST PLAY';
+            switchMode('TEST_PLAY');
+            loadGridIntoRuntime(grid);
+        });
+        document.getElementById('builderExitBtn').addEventListener('click', () => {
+            SoundFX.click();
+            switchMode('TITLE');
+        });
+
+        document.getElementById('regenBtn').addEventListener('click', () => {
+            SoundFX.click();
+            if (isGameOver) restartCurrentMode();
+            else generateStage();
+        });
+        document.getElementById('backToTitleBtn').addEventListener('click', () => {
+            SoundFX.click();
+            switchMode('TITLE');
+        });
+        document.getElementById('retryBtn').addEventListener('click', () => {
+            SoundFX.click();
+            restartCurrentMode();
+        });
+        document.getElementById('returnBuilderBtn').addEventListener('click', () => {
+            SoundFX.click();
+            switchMode('BUILDER');
+        });
+        document.getElementById('overlayTitleBtn').addEventListener('click', () => {
+            SoundFX.click();
+            switchMode('TITLE');
+        });
+
+        // ==========================================
+        // 11. 入力処理
+        // ==========================================
+        const keys = { up: false, down: false };
+        function updateDirectionInput() {
+            if (keys.up && !keys.down) player.vyDir = -1;
+            else if (keys.down && !keys.up) player.vyDir = 1;
+            else player.vyDir = 0;
+        }
+
+        window.addEventListener('keydown', (e) => {
+            if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+                e.preventDefault();
+            }
+            if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+                keys.up = true;
+                updateDirectionInput();
+            } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+                keys.down = true;
+                updateDirectionInput();
+            } else if (e.key === 'Enter' && isGameOver) {
+                restartCurrentMode();
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+                keys.up = false;
+                updateDirectionInput();
+            } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+                keys.down = false;
+                updateDirectionInput();
+            }
+        });
+
+        canvas.addEventListener('mousedown', (e) => {
+            if (appMode === 'BUILDER') {
+                isPainting = true;
+                applyBrushAt(e.clientX, e.clientY);
+            }
+        });
+        window.addEventListener('mousemove', (e) => {
+            if (isPainting && appMode === 'BUILDER') {
+                applyBrushAt(e.clientX, e.clientY);
+            }
+        });
+        window.addEventListener('mouseup', () => {
+            isPainting = false;
+        });
+
+        let touchStartY = null;
+        canvas.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 0) return;
+            if (appMode === 'BUILDER') {
+                isPainting = true;
+                applyBrushAt(e.touches[0].clientX, e.touches[0].clientY);
+            } else {
+                touchStartY = e.touches[0].clientY;
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            if (e.touches.length === 0) return;
+            if (appMode === 'BUILDER' && isPainting) {
+                applyBrushAt(e.touches[0].clientX, e.touches[0].clientY);
+                return;
+            }
+            if (touchStartY === null) return;
+            const diffY = e.touches[0].clientY - touchStartY;
+            if (diffY < -12) player.vyDir = -1;
+            else if (diffY > 12) player.vyDir = 1;
+            else player.vyDir = 0;
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', () => {
+            isPainting = false;
+            touchStartY = null;
+            player.vyDir = 0;
+        });
+
+        window.addEventListener('resize', resizeCanvas);
+
+        let lastTime = 0;
+        function gameLoop(timestamp) {
+            if (!lastTime) lastTime = timestamp;
+            const dt = Math.min((timestamp - lastTime) / 1000, 0.05);
+            lastTime = timestamp;
+
+            update(dt);
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        window.onload = function () {
+            buildPaletteUI();
+            buildGuideUI();
+            initBuilderGrid();
+            resizeCanvas();
+            switchMode('TITLE');
+            requestAnimationFrame(gameLoop);
+        };
+    </script>
+</body>
+</html>
